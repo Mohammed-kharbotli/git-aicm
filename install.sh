@@ -49,18 +49,20 @@ elif command -v wget >/dev/null 2>&1; then
     LATEST_TAG=$(wget --spider -S "$REPO_URL/releases/latest" 2>&1 | grep -i 'Location:' | grep -o '[^/]*$' | tr -d '\r' || true)
 fi
 
+FROM_RELEASE=""
 if [[ -n "$LATEST_TAG" ]]; then
     TARBALL_URL="$REPO_URL/releases/download/$LATEST_TAG/git-aicm-$LATEST_TAG.tar.gz"
     info "Downloading $LATEST_TAG..."
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$TARBALL_URL" -o "$TEMP_DIR/release.tar.gz" 2>/dev/null
+        curl -fsSL "$TARBALL_URL" -o "$TEMP_DIR/release.tar.gz" 2>/dev/null && FROM_RELEASE=1
     elif command -v wget >/dev/null 2>&1; then
-        wget -q "$TARBALL_URL" -O "$TEMP_DIR/release.tar.gz" 2>/dev/null
-    fi
+        wget -q "$TARBALL_URL" -O "$TEMP_DIR/release.tar.gz" 2>/dev/null && FROM_RELEASE=1
+    fi || true
 fi
 
 # Fall back to main branch if release download failed
-if [[ ! -s "$TEMP_DIR/release.tar.gz" ]]; then
+if [[ -z "$FROM_RELEASE" ]]; then
+    rm -f "$TEMP_DIR/release.tar.gz"
     warn "Could not download release, falling back to main branch"
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL "$REPO_URL/archive/refs/heads/main.tar.gz" -o "$TEMP_DIR/release.tar.gz"
@@ -77,7 +79,7 @@ fi
 # Verify and extract tarball
 if [[ -s "$TEMP_DIR/release.tar.gz" ]]; then
     # SHA256 verification (only for release downloads)
-    if [[ -n "$LATEST_TAG" ]]; then
+    if [[ -n "$FROM_RELEASE" ]]; then
         checksum_url="$REPO_URL/releases/download/$LATEST_TAG/SHA256SUMS"
         checksum_file="$TEMP_DIR/SHA256SUMS"
         if command -v curl >/dev/null 2>&1; then
@@ -87,15 +89,21 @@ if [[ -s "$TEMP_DIR/release.tar.gz" ]]; then
         fi
         if [[ -s "$checksum_file" ]]; then
             info "Verifying SHA256 checksum..."
-            # Rename to match the filename in SHA256SUMS
+            # Rename to match the filename in SHA256SUMS. BusyBox only knows the short -c option
             mv "$TEMP_DIR/release.tar.gz" "$TEMP_DIR/git-aicm-$LATEST_TAG.tar.gz"
             if command -v sha256sum >/dev/null 2>&1; then
-                (cd "$TEMP_DIR" && sha256sum --check SHA256SUMS --quiet 2>/dev/null) && success "Checksum verified" || warn "Checksum verification failed"
+                (cd "$TEMP_DIR" && sha256sum -c SHA256SUMS >/dev/null) || error "Checksum verification failed, nothing was installed"
+                success "Checksum verified"
             elif command -v shasum >/dev/null 2>&1; then
-                (cd "$TEMP_DIR" && shasum -a 256 --check SHA256SUMS --quiet 2>/dev/null) && success "Checksum verified" || warn "Checksum verification failed"
+                (cd "$TEMP_DIR" && shasum -a 256 -c SHA256SUMS >/dev/null) || error "Checksum verification failed, nothing was installed"
+                success "Checksum verified"
+            else
+                warn "sha256sum or shasum not found, skipping checksum verification"
             fi
             mv "$TEMP_DIR/git-aicm-$LATEST_TAG.tar.gz" "$TEMP_DIR/release.tar.gz"
             rm -f "$checksum_file"
+        else
+            warn "Could not download SHA256SUMS, skipping checksum verification"
         fi
     fi
     tar xzf "$TEMP_DIR/release.tar.gz" -C "$TEMP_DIR"

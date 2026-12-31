@@ -7,6 +7,10 @@ import tempfile
 from aicm.git import get_git_dir
 
 
+class EditorError(Exception):
+    pass
+
+
 def _msg_path():
     git_dir = get_git_dir()
     if not git_dir:
@@ -40,15 +44,8 @@ def _validate_commit_message(message):
     if not message or not message.strip():
         return False, "Empty commit message"
 
-    dangerous_patterns = [
-        r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]',
-        r'\$\{[^}]*\}',
-        r'\$\([^)]*\)',
-    ]
-
-    for pattern in dangerous_patterns:
-        if re.search(pattern, message):
-            return False, "Commit message contains potentially unsafe characters or patterns"
+    if re.search(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', message):
+        return False, "Commit message contains control characters"
 
     if len(message) > 2000:
         return False, "Commit message is extremely long - please edit to be more concise"
@@ -73,23 +70,25 @@ def interactive_commit(message):
         print("Not a terminal, skipping interactive commit.", file=sys.stderr)
         return
 
-    is_valid, error = _validate_commit_message(message)
-    if not is_valid:
-        print(f"Invalid commit message: {error}", file=sys.stderr)
-        return
-
     hook_failed = False
 
     while True:
+        is_valid, error = _validate_commit_message(message)
+        if not is_valid:
+            print(f"Invalid commit message: {error}", file=sys.stderr)
         try:
-            if hook_failed:
+            if not is_valid:
+                choice = input("\n[e]dit / [r]eject? ").strip().lower()
+            elif hook_failed:
                 choice = input("\n[c]ommit / [e]dit / [s]kip hooks / [f]ix & retry later / [r]eject? ").strip().lower()
             else:
                 choice = input("\n[c]ommit / [e]dit / [r]eject? ").strip().lower()
         except EOFError:
             print("\nAborted (input closed).", file=sys.stderr)
             return
-        if choice == "c":
+        if not is_valid and choice not in ("e", "r"):
+            print("Invalid choice. Use: e or r")
+        elif choice == "c":
             if _try_commit(message):
                 clear_message()
                 return
@@ -105,19 +104,21 @@ def interactive_commit(message):
             print("Message saved. Fix your code, then run: git aicm")
             return
         elif choice == "e":
-            edited_message = edit_message(message)
+            try:
+                edited_message = edit_message(message)
+            except EditorError as e:
+                print(e, file=sys.stderr)
+                continue
             if edited_message:
-                is_valid, error = _validate_commit_message(edited_message)
-                if is_valid:
-                    message = edited_message
-                    if _try_commit(message):
-                        clear_message()
-                        return
-                    hook_failed = True
+                # Kept even if invalid, so the next edit starts from it
+                message = edited_message
+                if not _validate_commit_message(message)[0]:
                     continue
-                else:
-                    print(f"Invalid commit message: {error}", file=sys.stderr)
-                    continue
+                if _try_commit(message):
+                    clear_message()
+                    return
+                hook_failed = True
+                continue
             else:
                 print("Empty message, commit aborted.")
                 return
@@ -142,11 +143,9 @@ def edit_message(message):
         try:
             subprocess.run([editor, path], check=True)
         except subprocess.CalledProcessError as e:
-            print(f"Editor failed: {e}", file=sys.stderr)
-            return message
-        except FileNotFoundError:
-            print(f"Editor '{editor}' not found. Set EDITOR environment variable.", file=sys.stderr)
-            return message
+            raise EditorError(f"Editor failed: {e}")
+        except OSError as e:
+            raise EditorError(f"Cannot run editor '{editor}': {e.strerror}. Set EDITOR environment variable.")
 
         with open(path) as edited:
             edited_message = edited.read().strip()

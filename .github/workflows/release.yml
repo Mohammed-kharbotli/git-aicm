@@ -51,7 +51,7 @@ jobs:
             if [ -n "$CHANGES" ]; then printf "### Changed\n%s\n\n" "$CHANGES"; fi
           } > /tmp/entry.md
           # Insert entry after [Unreleased] line, removing old unreleased content
-          python3 -c "import re; entry=open('/tmp/entry.md').read(); cl=open('CHANGELOG.md').read(); cl=re.sub(r'(## \[Unreleased\]).*?(\n## \[)', r'\1\n\n'+entry+'\2', cl, count=1, flags=re.DOTALL); open('CHANGELOG.md','w').write(cl)"
+          python3 -c "import re; entry=open('/tmp/entry.md').read(); cl=open('CHANGELOG.md').read(); cl=re.sub(r'(## \[Unreleased\]).*?(\n## \[)', lambda m: m.group(1)+'\n\n'+entry.rstrip()+'\n'+m.group(2), cl, count=1, flags=re.DOTALL); open('CHANGELOG.md','w').write(cl)"
 
       - name: Commit changes
         run: |

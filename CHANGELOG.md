@@ -13,7 +13,7 @@
 - replace `rmdir` with `rm -rf` for more thorough cleanup
 - release 0.3.1
 
-0.3.1] - 2026-06-02
+## [0.3.1] - 2026-06-02
 
 ### Added
 - GitHub Actions CI (tests + linting on push/PR)

@@ -2,6 +2,8 @@ import os
 import subprocess
 from unittest.mock import patch, call, MagicMock
 
+import pytest
+
 from aicm.interactive import interactive_commit, edit_message, save_message, load_message, clear_message
 
 
@@ -122,10 +124,62 @@ def test_fix_ignored_before_failure():
         mock_run.assert_not_called()
 
 
-def test_invalid_message_rejected():
-    with patch("aicm.interactive.sys") as mock_sys:
+def test_invalid_message_cannot_be_committed():
+    with patch("builtins.input", side_effect=["c", "r"]) as mock_input, \
+         patch("aicm.interactive.subprocess.run") as mock_run, \
+         patch("aicm.interactive.sys") as mock_sys:
         mock_sys.stdin.isatty.return_value = True
         mock_sys.stderr = MagicMock()
-        # ${HOME} triggers validation failure
-        interactive_commit("fix: ${HOME}")
-        # Should return without prompting
+        interactive_commit("fix: bell \x07")
+        assert mock_input.call_count == 2
+        mock_run.assert_not_called()
+
+
+def test_invalid_message_can_be_edited():
+    with patch("builtins.input", return_value="e"), \
+         patch("aicm.interactive.edit_message", return_value="fix: bell") as mock_edit, \
+         patch("aicm.interactive.subprocess.run") as mock_run, \
+         patch("aicm.interactive.clear_message"), \
+         patch("aicm.interactive.sys") as mock_sys:
+        mock_sys.stdin.isatty.return_value = True
+        mock_sys.stderr = MagicMock()
+        interactive_commit("fix: bell \x07")
+        mock_edit.assert_called_once_with("fix: bell \x07")
+        mock_run.assert_called_once_with(["git", "commit", "-m", "fix: bell"], check=True)
+
+
+def test_invalid_edit_is_kept_for_next_edit():
+    too_long = "x" * 2001
+    with patch("builtins.input", side_effect=["e", "e"]), \
+         patch("aicm.interactive.edit_message", side_effect=[too_long, "fix: short"]) as mock_edit, \
+         patch("aicm.interactive.subprocess.run") as mock_run, \
+         patch("aicm.interactive.clear_message"), \
+         patch("aicm.interactive.sys") as mock_sys:
+        mock_sys.stdin.isatty.return_value = True
+        mock_sys.stderr = MagicMock()
+        interactive_commit("fix: original")
+        mock_edit.assert_called_with(too_long)
+        mock_run.assert_called_once_with(["git", "commit", "-m", "fix: short"], check=True)
+
+
+def test_shell_syntax_in_message_is_allowed():
+    message = "fix: quote ${HOME} and $(pwd)"
+    with patch("builtins.input", return_value="c"), \
+         patch("aicm.interactive.subprocess.run") as mock_run, \
+         patch("aicm.interactive.clear_message"), \
+         patch("aicm.interactive.sys") as mock_sys:
+        mock_sys.stdin.isatty.return_value = True
+        interactive_commit(message)
+        mock_run.assert_called_once_with(["git", "commit", "-m", message], check=True)
+
+
+@pytest.mark.parametrize("editor", ["false", "no-such-editor-aicm"])
+def test_editor_failure_returns_to_prompt(editor, capsys):
+    with patch.dict(os.environ, {"EDITOR": editor}), \
+         patch("builtins.input", side_effect=["e", "r"]) as mock_input, \
+         patch("aicm.interactive._try_commit") as mock_commit, \
+         patch("aicm.interactive.sys.stdin.isatty", return_value=True):
+        interactive_commit("feat: test")
+    assert mock_input.call_count == 2
+    mock_commit.assert_not_called()
+    assert "ditor" in capsys.readouterr().err

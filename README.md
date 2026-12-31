@@ -62,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/Mohammed-kharbotli/git-aicm/main/in
 
 This will:
 - Download and install git-aicm to `~/.local/share/git-aicm`
-- Verify download integrity (checks essential files + SHA256 checksum)
+- Verify download integrity (checks essential files + SHA256 checksum), and stop if the checksum doesn't match
 - Create a symlink in `~/.local/bin/git-aicm`
 - Verify the installation
 - Show next steps
@@ -164,7 +164,7 @@ After generating, you'll be prompted to:
 - **e** — edit the message in your `$EDITOR` before committing
 - **r** — reject and abort
 
-If a commit fails (e.g. a pre-commit hook rejects it), the message is preserved and you can retry, edit, skip hooks, fix later, or reject.
+If a commit fails (e.g. a pre-commit hook rejects it), the message is preserved and you can retry, edit, skip hooks, fix later, or reject. A message that is too long or contains control characters must be edited before it can be committed.
 
 Choosing **f** (fix & retry later) saves the message to `.git/AICM_MSG` and exits so you can fix your code. Next time you run `git aicm`, it automatically detects the saved message and offers to commit, edit, or discard it.
 
@@ -420,7 +420,7 @@ This is a safety net, not a guarantee. It matches known patterns, so it can miss
 ## Security Features
 
 - **Secret check**: Likely secrets are flagged before a diff is sent to a remote backend
-- **Input validation**: Commit messages, config values, and URLs validated against injection patterns
+- **Input validation**: Config values and URLs validated against injection patterns; commit messages checked for control characters
 - **Configuration validation**: Strict patterns for model names, profiles, URLs, API keys; unknown keys rejected; all values capped at 500 chars
 - **Safe subprocess handling**: Proper error handling and returncode checking for all git commands
 - **SSRF protection**: Ollama URL scheme validated to `http://`/`https://` only; config files written with `0o600` permissions

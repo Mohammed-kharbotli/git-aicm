@@ -1,7 +1,7 @@
 from unittest.mock import patch, MagicMock
 import subprocess
 
-from aicm.git import get_diff, get_diff_stat, get_ticket, get_git_dir, TICKET_PATTERN
+from aicm.git import get_diff, get_diff_stat, get_ticket, get_git_dir, has_staged_changes, merge_in_progress, stage_tracked, TICKET_PATTERN
 
 
 def _mock_run(results):
@@ -127,3 +127,84 @@ def test_get_diff_stat_normal():
     stat = MagicMock(stdout="file.py | 10 +++", returncode=0)
     with patch("aicm.git.subprocess.run", return_value=stat):
         assert get_diff_stat() == "file.py | 10 +++"
+
+
+def _git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def _make_repo(path):
+    _git(path, "init", "-q")
+    _git(path, "config", "user.email", "test@example.com")
+    _git(path, "config", "user.name", "Test")
+    _git(path, "config", "commit.gpgsign", "false")
+    (path / "a.txt").write_text("one\n")
+    _git(path, "add", "a.txt")
+    _git(path, "commit", "-qm", "init")
+
+
+def test_diff_ignores_color_and_external_diff_config(tmp_path, monkeypatch):
+    _make_repo(tmp_path)
+    _git(tmp_path, "config", "color.ui", "always")
+    _git(tmp_path, "config", "diff.external", "echo EXTERNAL")
+    (tmp_path / "a.txt").write_text("two\n")
+    monkeypatch.chdir(tmp_path)
+    for staged in (False, True):
+        if staged:
+            _git(tmp_path, "add", "-u")
+        assert get_diff().startswith("diff --git ")
+        assert "\x1b" not in get_diff() + get_diff_stat()
+
+
+def test_stage_tracked_covers_whole_repo_but_not_untracked(tmp_path, monkeypatch):
+    _make_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("two\n")
+    (tmp_path / "new.txt").write_text("new\n")
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path / "sub")
+    assert not has_staged_changes()
+    stage_tracked()
+    assert has_staged_changes()
+    assert _git(tmp_path, "diff", "--staged", "--name-only").split() == ["a.txt"]
+
+
+def test_diff_relative_config_does_not_hide_staged_files(tmp_path, monkeypatch):
+    _make_repo(tmp_path)
+    _git(tmp_path, "config", "diff.relative", "true")
+    (tmp_path / "a.txt").write_text("two\n")
+    _git(tmp_path, "add", "-u")
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path / "sub")
+    assert has_staged_changes()
+    assert "a.txt" in get_diff()
+
+
+def _make_conflict(tmp_path):
+    _make_repo(tmp_path)
+    _git(tmp_path, "checkout", "-qb", "other")
+    (tmp_path / "a.txt").write_text("other\n")
+    _git(tmp_path, "commit", "-qam", "other")
+    _git(tmp_path, "checkout", "-q", "-")
+    (tmp_path / "a.txt").write_text("mine\n")
+    _git(tmp_path, "commit", "-qam", "mine")
+    subprocess.run(["git", "merge", "other"], cwd=tmp_path, capture_output=True)
+
+
+def test_unmerged_paths_count_as_staged(tmp_path, monkeypatch):
+    # Otherwise we'd offer `git add -u`, which would mark conflicts as resolved
+    _make_conflict(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert "a.txt" in _git(tmp_path, "ls-files", "--unmerged")
+    assert has_staged_changes()
+
+
+def test_merge_in_progress_when_resolved_to_ours(tmp_path, monkeypatch):
+    _make_conflict(tmp_path)
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path / "sub")
+    (tmp_path / "a.txt").write_text("mine\n")
+    _git(tmp_path, "add", "a.txt")
+    assert not has_staged_changes()
+    assert merge_in_progress()
+    _git(tmp_path, "commit", "-qm", "merge")
+    assert not merge_in_progress()

@@ -5,7 +5,15 @@ from importlib.metadata import version as _pkg_version
 from aicm.backends import BACKENDS
 from aicm.completions import cmd_completions
 from aicm.config import VALID_KEYS, get_config, load_config, load_project_config, save_config, validate_config_value
-from aicm.git import TICKET_PATTERN, get_diff, get_diff_stat, get_ticket
+from aicm.git import (
+    TICKET_PATTERN,
+    get_diff,
+    get_diff_stat,
+    get_ticket,
+    has_staged_changes,
+    merge_in_progress,
+    stage_tracked,
+)
 from aicm.interactive import _try_commit, clear_message, interactive_commit, load_message
 from aicm.prompts import FORMATS, get_prompt
 from aicm.setup import cmd_setup
@@ -82,6 +90,21 @@ def cmd_config(args):
     print(f"{key} = {value} ({label})")
 
 
+def _offer_to_stage():
+    if merge_in_progress():
+        err("Merge in progress with nothing staged. Finish it with: git commit")
+    try:
+        choice = input("Nothing staged. Stage all tracked changes? [Y/n] ").strip().lower()
+    except EOFError:
+        return False
+    if choice not in ("", "y", "yes"):
+        return False
+    stage_tracked()
+    if not has_staged_changes():
+        err("Nothing to commit after staging tracked changes.")
+    return True
+
+
 def cmd_generate(args):
     saved = load_message()
     if saved and sys.stdin.isatty():
@@ -113,10 +136,36 @@ def cmd_generate(args):
     if fmt not in FORMATS:
         err(f"Unknown format: {fmt}. Use: {', '.join(FORMATS)}")
 
+    context = config.get("context")
+    if context and len(context) > 500:
+        err("Context is too long (max 500 characters).")
+
+    ticket = getattr(args, "ticket", None)
+    if ticket and not TICKET_PATTERN.fullmatch(ticket):
+        err(f"Invalid ticket format: {ticket}. Expected format: PROJ-123")
+
+    dry_run = getattr(args, "dry_run", False)
+
     diff = get_diff()
     if not diff:
         err("No changes found (staged or unstaged).")
 
+    # Dry runs and non-interactive runs only preview, so they never touch the index
+    if not dry_run and sys.stdin.isatty() and not has_staged_changes():
+        if not _offer_to_stage():
+            print("Nothing staged, aborted.")
+            return
+        try:
+            _generate_and_commit(config, fmt, get_diff(), context, ticket, dry_run)
+        finally:
+            if has_staged_changes():
+                print("Your changes are still staged. To unstage them: git reset", file=sys.stderr)
+        return
+
+    _generate_and_commit(config, fmt, diff, context, ticket, dry_run)
+
+
+def _generate_and_commit(config, fmt, diff, context, ticket, dry_run):
     stat = None
     lines = diff.splitlines()
     if len(lines) > MAX_DIFF_LINES:
@@ -124,19 +173,12 @@ def cmd_generate(args):
         stat = get_diff_stat()
         diff = _prioritize_code_hunks(lines, MAX_DIFF_LINES)
 
-    context = config.get("context")
-    if context and len(context) > 500:
-        err("Context is too long (max 500 characters).")
     detailed = config.get("detailed", False)
     message = BACKENDS[config["backend"]](get_prompt(fmt, diff, stat=stat, context=context, detailed=detailed), config)
     if not message:
         err("Backend returned an empty message. Try again or use a different model.")
 
     # Ticket priority: --ticket flag > branch name > config file
-    ticket = getattr(args, "ticket", None)
-    if ticket and not TICKET_PATTERN.fullmatch(ticket):
-        err(f"Invalid ticket format: {ticket}. Expected format: PROJ-123")
-
     if not ticket:
         ticket = get_ticket()
         if ticket and not TICKET_PATTERN.fullmatch(ticket):
@@ -153,7 +195,7 @@ def cmd_generate(args):
         message = f"{message.rstrip()}\n\nRefs: {ticket}"
         print(f"\nRefs: {ticket}")
 
-    if getattr(args, "dry_run", False):
+    if dry_run:
         return
 
     interactive_commit(message)

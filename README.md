@@ -152,6 +152,8 @@ git aicm --backend ollama --model codellama
 git aicm --dry-run
 ```
 
+If nothing is staged, you'll be asked whether to stage all tracked changes (`git add -u`). Untracked files are never added, and answering no exits without sending anything. If you stage this way but don't commit, the changes stay staged. With `--dry-run` or without a terminal, unstaged changes are previewed and nothing is staged.
+
 After generating, you'll be prompted to:
 - **c** — commit with the generated message
 - **e** — edit the message in your `$EDITOR` before committing
@@ -212,6 +214,8 @@ git aicm config -g
 ```
 
 Priority: CLI args > project config > global config > defaults.
+
+A model only applies to the backend it was set for. If you switch to a backend that has no model configured, its default model is used. A model set without any backend applies to every backend.
 
 ### Manual config file
 
@@ -374,7 +378,7 @@ This helps the AI pick the right commit type (`fix:`, `chore:`, `perf:`, etc.) i
 
 ## How it works
 
-1. Reads `git diff --staged` (falls back to `git diff` if nothing staged)
+1. Reads `git diff --staged` (if nothing is staged, offers to stage tracked changes; `--dry-run` falls back to `git diff`)
 2. Sends the diff + optional context to the configured LLM backend
 3. Streams the generated commit message in real time
 4. Appends ticket reference (from `--ticket` or branch name)

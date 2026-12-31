@@ -35,10 +35,19 @@ def test_detailed_prompt_mentions_body():
     assert "bullet" in prompt.lower()
 
 
-def test_context_escaping():
+def test_braces_are_not_doubled():
+    prompt = get_prompt("simple", "+d = {'a': {diff}}", stat="{old => new}/f.py | 2 +-", context="fix {issue}")
+    assert "+d = {'a': {diff}}" in prompt
+    assert "{old => new}/f.py" in prompt
+    assert "fix {issue}" in prompt
+    assert "{{" not in prompt
+
+
+def test_context_braces_preserved():
     prompt = get_prompt("simple", "test", context="fix for {issue}")
     assert "use this to understand intent" in prompt
-    assert "{{issue}}" in prompt  # braces should be doubled
+    assert "fix for {issue}" in prompt
+    assert "{{issue}}" not in prompt
 
 
 def test_context_length_limit():

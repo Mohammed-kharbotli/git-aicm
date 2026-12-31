@@ -131,9 +131,18 @@ def save_config(config, project=False):
 
 
 def get_config(cli_overrides=None):
-    config = {**DEFAULTS, **load_config(), **load_project_config()}
-    if cli_overrides:
-        config.update({k: v for k, v in cli_overrides.items() if v is not None})
-    if not config.get("model"):
-        config["model"] = MODEL_DEFAULTS.get(config["backend"], "")
+    config = dict(DEFAULTS)
+    configured_backend = None
+    models = []
+    for layer in (load_config(), load_project_config(), cli_overrides or {}):
+        layer = {k: v for k, v in layer.items() if v is not None}
+        configured_backend = layer.get("backend", configured_backend)
+        if layer.get("model"):
+            models.append((configured_backend, layer["model"]))
+        config.update(layer)
+    # A model only applies to the backend it was set for; one set without any backend always applies
+    config["model"] = next(
+        (model for backend, model in reversed(models) if backend in (None, config["backend"])),
+        MODEL_DEFAULTS.get(config["backend"], ""),
+    )
     return config

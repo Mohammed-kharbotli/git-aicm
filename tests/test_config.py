@@ -202,3 +202,51 @@ def test_cmd_config_unset_missing_key(tmp_path, capsys):
     with patch("aicm.load_config", return_value={"backend": "ollama"}):
         cmd_config(args)
     assert "not set" in capsys.readouterr().out
+
+
+def _resolve(global_cfg, project_cfg, cli=None):
+    with patch("aicm.config.load_config", return_value=global_cfg), \
+         patch("aicm.config.load_project_config", return_value=project_cfg):
+        return get_config(cli)
+
+
+def test_get_config_cli_backend_switch_resets_model():
+    config = _resolve({"backend": "ollama", "model": "codellama"}, {}, {"backend": "anthropic", "model": None})
+    assert config["model"] == MODEL_DEFAULTS["anthropic"]
+
+
+def test_get_config_project_backend_switch_resets_model():
+    config = _resolve({"backend": "ollama", "model": "codellama"}, {"backend": "bedrock"})
+    assert config["model"] == MODEL_DEFAULTS["bedrock"]
+
+
+def test_get_config_global_backend_switch_uses_its_default():
+    config = _resolve({"backend": "anthropic"}, {})
+    assert config["model"] == MODEL_DEFAULTS["anthropic"]
+
+
+def test_get_config_backend_switch_with_model_keeps_it():
+    config = _resolve({"backend": "ollama", "model": "codellama"}, {"backend": "anthropic", "model": "claude-x"})
+    assert config["model"] == "claude-x"
+
+
+def test_get_config_same_backend_keeps_model():
+    config = _resolve({"backend": "ollama", "model": "codellama"}, {"backend": "ollama"}, {"backend": "ollama"})
+    assert config["model"] == "codellama"
+
+
+def test_get_config_switching_back_restores_model():
+    config = _resolve({"backend": "anthropic", "model": "claude-x"},
+                      {"backend": "ollama", "model": "codellama"}, {"backend": "anthropic"})
+    assert config["model"] == "claude-x"
+
+
+def test_get_config_model_without_backend_applies_to_any():
+    config = _resolve({"model": "claude-x"}, {}, {"backend": "anthropic"})
+    assert config["model"] == "claude-x"
+
+
+def test_get_config_model_only_layer():
+    config = _resolve({"backend": "anthropic"}, {"model": "claude-x"})
+    assert config["backend"] == "anthropic"
+    assert config["model"] == "claude-x"

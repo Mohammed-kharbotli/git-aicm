@@ -1,5 +1,12 @@
+import os
+import subprocess
 import sys
+from argparse import Namespace
+from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch, MagicMock
+
+import pytest
 
 from aicm import main, cmd_generate, __version__, MAX_DIFF_LINES
 
@@ -179,3 +186,141 @@ def test_update_subcommand_errors_in_python():
             main()
         except SystemExit:
             pass
+
+
+@contextmanager
+def _unstaged_env(answer=None, tty=True, staged_after=True, still_staged=False, merging=False, **config):
+    m = MagicMock()
+    m.backend.return_value = "feat: test"
+    m.input.side_effect = [answer]
+    m.has_staged.side_effect = [False, staged_after, still_staged]
+    m.get_diff.side_effect = ["diff --git a/f.py\n+unstaged", "diff --git a/f.py\n+staged"]
+    cfg = {"backend": "ollama", "format": "conventional", "context": None, **config}
+    with patch("aicm.load_message", return_value=None), \
+         patch("aicm.sys.stdin.isatty", return_value=tty), \
+         patch("builtins.input", m.input), \
+         patch("aicm.get_diff", m.get_diff), \
+         patch("aicm.has_staged_changes", m.has_staged), \
+         patch("aicm.merge_in_progress", return_value=merging), \
+         patch("aicm.stage_tracked", m.stage), \
+         patch("aicm.get_ticket", return_value=None), \
+         patch("aicm.get_config", return_value=cfg), \
+         patch("aicm.BACKENDS", {"ollama": m.backend}), \
+         patch("aicm.interactive_commit", m.commit):
+        yield m
+
+
+def _args(dry_run=False, ticket=None):
+    return Namespace(command=None, dry_run=dry_run, detailed=False, ticket=ticket)
+
+
+@pytest.mark.parametrize("answer", ["", "y", "YES"])
+def test_nothing_staged_accept_stages_and_generates(answer):
+    with _unstaged_env(answer) as m:
+        cmd_generate(_args())
+    m.stage.assert_called_once()
+    assert "+staged" in m.backend.call_args[0][0]
+    m.commit.assert_called_once()
+
+
+@pytest.mark.parametrize("answer", ["n", "whatever", EOFError])
+def test_nothing_staged_decline_sends_nothing(answer):
+    with _unstaged_env(answer) as m:
+        cmd_generate(_args())
+    m.stage.assert_not_called()
+    m.backend.assert_not_called()
+    m.commit.assert_not_called()
+
+
+def test_nothing_staged_after_staging_sends_nothing():
+    with _unstaged_env("y", staged_after=False) as m, pytest.raises(SystemExit):
+        cmd_generate(_args())
+    m.backend.assert_not_called()
+
+
+@pytest.mark.parametrize("dry_run,tty", [(True, True), (False, False)])
+def test_nothing_staged_preview_never_stages(dry_run, tty):
+    with _unstaged_env(tty=tty) as m:
+        cmd_generate(_args(dry_run=dry_run))
+    m.input.assert_not_called()
+    m.stage.assert_not_called()
+    assert "+unstaged" in m.backend.call_args[0][0]
+
+
+@pytest.mark.parametrize("ticket,config", [
+    ("bad", {}),
+    (None, {"backend": "nope"}),
+    (None, {"format": "nope"}),
+    (None, {"context": "x" * 501}),
+])
+def test_invalid_input_rejected_before_staging_prompt(ticket, config):
+    with _unstaged_env("y", **config) as m, pytest.raises(SystemExit):
+        cmd_generate(_args(ticket=ticket))
+    m.input.assert_not_called()
+    m.stage.assert_not_called()
+
+
+def test_merge_in_progress_never_offers_to_stage(capsys):
+    with _unstaged_env("y", merging=True) as m, pytest.raises(SystemExit):
+        cmd_generate(_args())
+    m.input.assert_not_called()
+    m.stage.assert_not_called()
+    m.backend.assert_not_called()
+    assert "git commit" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("failure", [SystemExit(1), KeyboardInterrupt()])
+def test_still_staged_notice_when_generation_fails(failure, capsys):
+    with _unstaged_env("y", still_staged=True) as m, pytest.raises(type(failure)):
+        m.backend.side_effect = failure
+        cmd_generate(_args())
+    assert "still staged" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("still_staged", [True, False])
+def test_still_staged_notice_only_without_commit(still_staged, capsys):
+    with _unstaged_env("y", still_staged=still_staged):
+        cmd_generate(_args())
+    assert ("still staged" in capsys.readouterr().err) == still_staged
+
+
+def _run_launcher(tmp_path, plant=()):
+    root = Path(__file__).resolve().parent.parent
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    pip = venv / "bin" / "pip"
+    pip.write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/pip.log"\n')
+    pip.chmod(0o755)
+
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "boto3.py").write_text("raise ImportError\n")
+    paths = [str(stubs), str(root)]
+    if sys.version_info < (3, 11):
+        import tomli
+        paths.append(str(Path(tomli.__file__).parent.parent))
+    site_packages = next(venv.glob("lib/python*/site-packages"))
+    (site_packages / "aicm-test.pth").write_text("\n".join(paths) + "\n")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / ".aicm.toml").write_text('backend = "bedrock"\n')
+    for name in plant:
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text(f'open(r"{tmp_path}/planted", "w").close()\n')
+
+    env = {**os.environ, "HOME": str(tmp_path), "AICM_VENV": str(venv)}
+    result = subprocess.run([str(root / "git-aicm"), "generate", "--help"], cwd=repo, env=env,
+                            check=True, capture_output=True, text=True)
+    assert "--ollama-url" in result.stdout
+    assert (tmp_path / "pip.log").read_text().split() == ["install", "--quiet", "boto3"]
+
+
+def test_launcher_installs_sdk_for_project_backend(tmp_path):
+    _run_launcher(tmp_path)
+
+
+def test_launcher_ignores_modules_in_current_directory(tmp_path):
+    _run_launcher(tmp_path, plant=["aicm/__init__.py", "aicm/__main__.py", "boto3/__init__.py"])
+    assert not (tmp_path / "planted").exists()

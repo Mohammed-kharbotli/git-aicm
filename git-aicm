@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -e
 
+# Python runs with -I so modules in the current directory are never imported
+
 # Check if Python 3 is available
 if ! command -v python3 >/dev/null 2>&1; then
     echo "Error: Python 3 is required but not installed."
@@ -11,7 +13,7 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 1
 fi
 
-REAL_SCRIPT="$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "${BASH_SOURCE[0]}")"
+REAL_SCRIPT="$(python3 -I -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(dirname "$REAL_SCRIPT")"
 VENV="${AICM_VENV:-$HOME/.venvs/git-aicm}"
 
@@ -20,7 +22,7 @@ if [[ "$1" == "reinstall" ]]; then
   echo "Removing $VENV..."
   rm -rf "$VENV"
   echo "Reinstalling..."
-  python3 -m venv "$VENV"
+  python3 -I -m venv "$VENV"
   "$VENV/bin/pip" install --quiet -e "${SCRIPT_DIR}"
   echo "Done."
   exit 0
@@ -32,16 +34,16 @@ if [[ "$1" == "update" ]]; then
 fi
 
 # Bootstrap venv + install if needed
-if [[ ! -f "$VENV/bin/python3" ]] || ! "$VENV/bin/python3" -c "import aicm" &>/dev/null; then
+if [[ ! -f "$VENV/bin/python3" ]] || ! "$VENV/bin/python3" -I -c "import aicm" &>/dev/null; then
   echo "Setting up git-aicm..."
-  python3 -m venv "$VENV"
+  python3 -I -m venv "$VENV"
   "$VENV/bin/pip" install --quiet -e "${SCRIPT_DIR}"
 fi
 
 # Auto-install backend dependencies if missing (skip for non-generate commands)
-missing=$("$VENV/bin/python3" -c "
+missing=$("$VENV/bin/python3" -I -c "
 import sys
-from aicm.config import DEFAULTS, load_config, BACKEND_DEPS
+from aicm.config import get_config, BACKEND_DEPS
 args = sys.argv[1:]
 if args and args[0] in ('setup', 'config', 'completions', 'reinstall', 'update', '--help', '--version'):
     sys.exit(0)
@@ -52,7 +54,7 @@ for i, a in enumerate(args):
     elif a.startswith('--backend='):
         backend = a.split('=', 1)[1]
 if not backend:
-    backend = load_config().get('backend', DEFAULTS.get('backend', ''))
+    backend = get_config()['backend']
 dep = BACKEND_DEPS.get(backend)
 if dep:
     try:
@@ -66,4 +68,4 @@ if [[ -n "$missing" ]]; then
   "$VENV/bin/pip" install --quiet "$missing"
 fi
 
-exec "$VENV/bin/python3" -m aicm "$@"
+exec "$VENV/bin/python3" -I -m aicm "$@"

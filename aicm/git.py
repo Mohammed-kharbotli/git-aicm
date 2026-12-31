@@ -1,9 +1,13 @@
+import os
 import re
 import subprocess
 
 from aicm.utils import err
 
 TICKET_PATTERN = re.compile(r"[A-Z][A-Z0-9]+-\d+")
+
+# Keep output plain and repo-wide regardless of user config (color.ui, diff.external, diff.relative)
+_DIFF_CMD = ["git", "-c", "diff.relative=false", "diff", "--no-color", "--no-ext-diff"]
 
 
 def get_git_dir():
@@ -21,14 +25,14 @@ def get_git_dir():
 def _staged_or_unstaged(*extra_args):
     try:
         proc = subprocess.run(
-            ["git", "diff", "--staged", *extra_args], capture_output=True, text=True
+            [*_DIFF_CMD, "--staged", *extra_args], capture_output=True, text=True
         )
         if proc.returncode != 0:
             err(f"Git command failed: {proc.stderr.strip()}")
         result = proc.stdout.strip()
         if not result:
             proc = subprocess.run(
-                ["git", "diff", *extra_args], capture_output=True, text=True
+                [*_DIFF_CMD, *extra_args], capture_output=True, text=True
             )
             if proc.returncode != 0:
                 err(f"Git command failed: {proc.stderr.strip()}")
@@ -37,6 +41,32 @@ def _staged_or_unstaged(*extra_args):
     except (subprocess.SubprocessError, FileNotFoundError) as e:
         err(f"Git command failed: {e}")
     return ""
+
+
+def has_staged_changes():
+    try:
+        proc = subprocess.run(
+            [*_DIFF_CMD, "--staged", "--quiet"], capture_output=True, text=True
+        )
+    except (subprocess.SubprocessError, FileNotFoundError) as e:
+        err(f"Git command failed: {e}")
+    if proc.returncode not in (0, 1):
+        err(f"Git command failed: {proc.stderr.strip()}")
+    return proc.returncode == 1
+
+
+def merge_in_progress():
+    git_dir = get_git_dir()
+    return bool(git_dir) and os.path.exists(os.path.join(git_dir, "MERGE_HEAD"))
+
+
+def stage_tracked():
+    try:
+        proc = subprocess.run(["git", "add", "-u"], capture_output=True, text=True)
+    except (subprocess.SubprocessError, FileNotFoundError) as e:
+        err(f"Git command failed: {e}")
+    if proc.returncode != 0:
+        err(f"Git command failed: {proc.stderr.strip()}")
 
 
 def get_diff():

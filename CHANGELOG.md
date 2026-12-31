@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+### Added
+- add secret check and harden project config
+
+### Fixed
+- close secret check gaps and validate backends before staging
+- harden commit prompt, installer and release changelog
+- correct diff, model, launcher and staging behavior
+- add support for removing config keys
+
+### Changed
+- update script to handle latest releases and fallback to main branch
+- release 0.4.0
+
 ## [0.4.0] - 2026-06-03
 
 ### Fixed

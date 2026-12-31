@@ -150,6 +150,9 @@ git aicm --backend ollama --model codellama
 
 # dry run (print message without committing)
 git aicm --dry-run
+
+# skip the secret check
+git aicm --allow-secrets
 ```
 
 If nothing is staged, you'll be asked whether to stage all tracked changes (`git add -u`). Untracked files are never added, and answering no exits without sending anything. If you stage this way but don't commit, the changes stay staged. With `--dry-run` or without a terminal, unstaged changes are previewed and nothing is staged.
@@ -216,6 +219,8 @@ git aicm config -g
 Priority: CLI args > project config > global config > defaults.
 
 A model only applies to the backend it was set for. If you switch to a backend that has no model configured, its default model is used. A model set without any backend applies to every backend.
+
+A non-local `ollama_url` in a project config is ignored with a warning, so a cloned repository can't point git-aicm at its own server. Set it globally with `-g` or pass `--ollama-url`. A project config can still select a remote backend or an Ollama cloud model, so check `.aicm.toml` in repositories you don't trust.
 
 ### Manual config file
 
@@ -323,10 +328,10 @@ Set your API key:
 export ANTHROPIC_API_KEY=<your-key>
 ```
 
-Or save it in the config:
+Or save it in the global config (saving it in the project config is refused, since that file could be committed):
 
 ```bash
-git aicm config anthropic_api_key <your-key>
+git aicm config -g anthropic_api_key <your-key>
 ```
 
 Or use the setup wizard which will prompt for it:
@@ -376,16 +381,27 @@ git aicm --context "performance optimization for large datasets"
 
 This helps the AI pick the right commit type (`fix:`, `chore:`, `perf:`, etc.) instead of defaulting to `feat:`.
 
+## Secret Check
+
+Before anything is sent, the full diff and `--context` are checked for likely secrets: private keys, AWS/GitHub/Anthropic/Slack keys, password/secret/token assignments, passwords in URLs, and changed `.env` files. Only the file and the type of secret are shown, never the value.
+
+- **Remote** (Anthropic, Bedrock, a non-local `ollama_url`, Ollama cloud models): asks `Send anyway? [y/N]`. Without a terminal it stops.
+- **Local Ollama**: warns and continues.
+
+Use `--allow-secrets` to skip the check.
+
 ## How it works
 
 1. Reads `git diff --staged` (if nothing is staged, offers to stage tracked changes; `--dry-run` falls back to `git diff`)
-2. Sends the diff + optional context to the configured LLM backend
-3. Streams the generated commit message in real time
-4. Appends ticket reference (from `--ticket` or branch name)
-5. Lets you commit, edit, or reject the message
+2. Checks the diff and context for likely secrets
+3. Sends the diff + optional context to the configured LLM backend
+4. Streams the generated commit message in real time
+5. Appends ticket reference (from `--ticket` or branch name)
+6. Lets you commit, edit, or reject the message
 
 ## Security Features
 
+- **Secret check**: Likely secrets are flagged before a diff is sent to a remote backend
 - **Input validation**: Commit messages, config values, and URLs validated against injection patterns
 - **Configuration validation**: Strict patterns for model names, profiles, URLs, API keys; unknown keys rejected; all values capped at 500 chars
 - **Safe subprocess handling**: Proper error handling and returncode checking for all git commands

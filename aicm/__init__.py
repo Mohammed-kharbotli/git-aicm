@@ -4,7 +4,15 @@ from importlib.metadata import version as _pkg_version
 
 from aicm.backends import BACKENDS
 from aicm.completions import cmd_completions
-from aicm.config import VALID_KEYS, get_config, load_config, load_project_config, save_config, validate_config_value
+from aicm.config import (
+    VALID_KEYS,
+    get_config,
+    is_loopback_url,
+    load_config,
+    load_project_config,
+    save_config,
+    validate_config_value,
+)
 from aicm.git import (
     TICKET_PATTERN,
     get_diff,
@@ -16,6 +24,7 @@ from aicm.git import (
 )
 from aicm.interactive import _try_commit, clear_message, interactive_commit, load_message
 from aicm.prompts import FORMATS, get_prompt
+from aicm.secret_scan import scan
 from aicm.setup import cmd_setup
 from aicm.utils import err
 
@@ -43,6 +52,10 @@ def _prioritize_code_hunks(lines, limit):
     return "\n".join(combined[:limit])
 
 
+def _format_setting(key, value):
+    return f"{key} = {'sk-ant-***' if key == 'anthropic_api_key' else value}"
+
+
 def cmd_config(args):
     use_global = getattr(args, "global_config", False)
     config = load_config() if use_global else load_project_config()
@@ -56,7 +69,7 @@ def cmd_config(args):
             print(f"No {label} config file. Run 'git aicm config <key> <value>'.")
             return
         for k, v in config.items():
-            print(f"{k} = {v}")
+            print(_format_setting(k, v))
         return
 
     if key not in VALID_KEYS:
@@ -80,14 +93,23 @@ def cmd_config(args):
             print(f"{key} is not set")
         return
 
+    if key == "anthropic_api_key" and not use_global:
+        err("Refusing to save an API key in the project config, where it could be committed.\n"
+            "Use: git aicm config -g anthropic_api_key <key>, or set ANTHROPIC_API_KEY")
+
     error = validate_config_value(key, value)
     if error:
         err(error)
 
+    if key == "ollama_url" and not use_global and not is_loopback_url(value) \
+            and value != load_config().get("ollama_url"):
+        err("A non-local ollama_url is ignored in the project config.\n"
+            f"Use: git aicm config -g ollama_url {value}")
+
     config[key] = value
     save_config(config, project=not use_global)
     label = "global" if use_global else "project"
-    print(f"{key} = {value} ({label})")
+    print(f"{_format_setting(key, value)} ({label})")
 
 
 def _offer_to_stage():
@@ -103,6 +125,31 @@ def _offer_to_stage():
     if not has_staged_changes():
         err("Nothing to commit after staging tracked changes.")
     return True
+
+
+def _stays_local(config):
+    # Ollama cloud models go through the local server to ollama.com
+    is_cloud_model = config.get("model", "").lower().endswith((":cloud", "-cloud"))
+    return config["backend"] == "ollama" and is_loopback_url(config["ollama_url"]) and not is_cloud_model
+
+
+def _confirm_secrets(config, diff, context):
+    findings = scan(diff, context)
+    if not findings:
+        return True
+    print("Warning: Possible secrets found:", file=sys.stderr)
+    for path, kind in findings:
+        print(f"  {path}: {kind}", file=sys.stderr)
+    if _stays_local(config):
+        print("The model runs locally, continuing.", file=sys.stderr)
+        return True
+    print(f"This would be sent to a remote service (backend: {config['backend']}).", file=sys.stderr)
+    if not sys.stdin.isatty():
+        err("Nothing was sent. To send anyway, use --allow-secrets")
+    try:
+        return input("Send anyway? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
 
 
 def cmd_generate(args):
@@ -125,7 +172,7 @@ def cmd_generate(args):
         else:
             return
 
-    cli_overrides = {k: v for k, v in vars(args).items() if k not in ("command", "dry_run", "detailed", "ticket")}
+    cli_overrides = {k: v for k, v in vars(args).items() if k not in ("command", "dry_run", "detailed", "ticket", "allow_secrets")}
     config = get_config(cli_overrides)
     config["detailed"] = getattr(args, "detailed", False)
 
@@ -151,18 +198,25 @@ def cmd_generate(args):
         err("No changes found (staged or unstaged).")
 
     # Dry runs and non-interactive runs only preview, so they never touch the index
-    if not dry_run and sys.stdin.isatty() and not has_staged_changes():
-        if not _offer_to_stage():
-            print("Nothing staged, aborted.")
-            return
-        try:
-            _generate_and_commit(config, fmt, get_diff(), context, ticket, dry_run)
-        finally:
-            if has_staged_changes():
-                print("Your changes are still staged. To unstage them: git reset", file=sys.stderr)
+    staged_here = not dry_run and sys.stdin.isatty() and not has_staged_changes()
+    if staged_here and not _offer_to_stage():
+        print("Nothing staged, aborted.")
         return
 
-    _generate_and_commit(config, fmt, diff, context, ticket, dry_run)
+    declined = False
+    try:
+        if staged_here:
+            diff = get_diff()
+        if not getattr(args, "allow_secrets", False) and not _confirm_secrets(config, diff, context):
+            declined = True
+            print("Aborted, nothing was sent.")
+            return
+        _generate_and_commit(config, fmt, diff, context, ticket, dry_run)
+    finally:
+        if (staged_here or declined) and has_staged_changes():
+            # git reset would drop the merge state
+            hint = "" if merge_in_progress() else " To unstage them: git reset"
+            print(f"Your changes are still staged.{hint}", file=sys.stderr)
 
 
 def _generate_and_commit(config, fmt, diff, context, ticket, dry_run):
@@ -241,6 +295,7 @@ def main():
     gen.add_argument("--context", help="Extra context for the AI (e.g. 'deprecation fix')")
     gen.add_argument("--detailed", action="store_true", help="Include bullet points explaining changes")
     gen.add_argument("--dry-run", action="store_true", help="Print message without committing")
+    gen.add_argument("--allow-secrets", action="store_true", help="Skip the secret check")
 
     # Root level arguments (for when no subcommand is used)
     parser.add_argument("--backend", choices=BACKENDS.keys(), dest="r_backend", metavar="BACKEND", help="LLM backend to use")
@@ -252,6 +307,7 @@ def main():
     parser.add_argument("--context", dest="r_context", metavar="CONTEXT", help="Extra context for the AI (e.g. 'deprecation fix')")
     parser.add_argument("--detailed", action="store_true", dest="r_detailed", help="Include bullet points explaining changes")
     parser.add_argument("--dry-run", action="store_true", dest="r_dry_run", help="Print message without committing")
+    parser.add_argument("--allow-secrets", action="store_true", dest="r_allow_secrets", help="Skip the secret check")
 
     args = parser.parse_args()
 
@@ -276,6 +332,7 @@ def main():
             args.context = args.r_context
             args.detailed = args.r_detailed
             args.dry_run = args.r_dry_run
+            args.allow_secrets = args.r_allow_secrets
             args.command = None
             cmd_generate(args)
     except KeyboardInterrupt:

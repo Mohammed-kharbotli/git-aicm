@@ -11,7 +11,7 @@ def bash_completion():
     cur="${{COMP_WORDS[COMP_CWORD]}}"
     prev="${{COMP_WORDS[COMP_CWORD-1]}}"
     commands="setup config generate completions reinstall update"
-    opts="--backend --model --ollama-url --profile --format --ticket --context --detailed --dry-run --version --help"
+    opts="--backend --model --ollama-url --profile --format --ticket --context --detailed --dry-run --allow-secrets --version --help"
 
     case "$prev" in
         --backend)
@@ -66,6 +66,7 @@ _git-aicm() {{
         '--context[Extra context for the AI]:context:' \\
         '--detailed[Include bullet points]' \\
         '--dry-run[Print without committing]' \\
+        '--allow-secrets[Skip the secret check]' \\
         '1:command:->cmds' \\
         '*::arg:->args'
 

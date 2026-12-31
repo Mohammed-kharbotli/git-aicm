@@ -6,8 +6,9 @@ from aicm.utils import err
 
 TICKET_PATTERN = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 
-# Keep output plain and repo-wide regardless of user config (color.ui, diff.external, diff.relative)
-_DIFF_CMD = ["git", "-c", "diff.relative=false", "diff", "--no-color", "--no-ext-diff"]
+# Keep output plain, repo-wide and with a/ b/ prefixes regardless of user config
+_DIFF_CMD = ["git", "-c", "diff.relative=false", "diff", "--src-prefix=a/", "--dst-prefix=b/",
+             "--no-color", "--no-ext-diff"]
 
 
 def get_git_dir():

@@ -9,6 +9,7 @@ from unittest.mock import patch, MagicMock
 import pytest
 
 from aicm import main, cmd_generate, __version__, MAX_DIFF_LINES
+from aicm.completions import bash_completion, zsh_completion
 
 
 def test_version_flag(capsys):
@@ -195,7 +196,7 @@ def _unstaged_env(answer=None, tty=True, staged_after=True, still_staged=False, 
     m.input.side_effect = [answer]
     m.has_staged.side_effect = [False, staged_after, still_staged]
     m.get_diff.side_effect = ["diff --git a/f.py\n+unstaged", "diff --git a/f.py\n+staged"]
-    cfg = {"backend": "ollama", "format": "conventional", "context": None, **config}
+    cfg = {"backend": "ollama", "format": "conventional", "context": None, "ollama_url": "http://localhost:11434", **config}
     with patch("aicm.load_message", return_value=None), \
          patch("aicm.sys.stdin.isatty", return_value=tty), \
          patch("builtins.input", m.input), \
@@ -282,6 +283,112 @@ def test_still_staged_notice_only_without_commit(still_staged, capsys):
     with _unstaged_env("y", still_staged=still_staged):
         cmd_generate(_args())
     assert ("still staged" in capsys.readouterr().err) == still_staged
+
+
+FAKE_SECRET = "AKIA" + "ABCDEFGH" * 2
+LOCAL = {"backend": "ollama", "model": "m", "ollama_url": "http://localhost:11434"}
+
+
+@contextmanager
+def _secret_env(config, answer=None, tty=True, diff=f"diff --git a/f.py b/f.py\n+{FAKE_SECRET}"):
+    m = MagicMock()
+    m.backend.return_value = "feat: test"
+    m.input.side_effect = [answer]
+    cfg = {"format": "conventional", "context": None, **LOCAL, **config}
+    with patch("aicm.load_message", return_value=None), \
+         patch("aicm.sys.stdin.isatty", return_value=tty), \
+         patch("builtins.input", m.input), \
+         patch("aicm.get_diff", return_value=diff), \
+         patch("aicm.get_diff_stat", return_value="stat"), \
+         patch("aicm.has_staged_changes", return_value=True), \
+         patch("aicm.get_ticket", return_value=None), \
+         patch("aicm.get_config", m.get_config), \
+         patch("aicm.BACKENDS", {cfg["backend"]: m.backend}), \
+         patch("aicm.interactive_commit", m.commit):
+        m.get_config.return_value = cfg
+        yield m
+
+
+REMOTE = [
+    {"backend": "anthropic"},
+    {"backend": "bedrock"},
+    {"ollama_url": "http://gpu.example"},
+    {"model": "gemma4:cloud"},
+    {"model": "gpt-oss:120b-cloud"},
+]
+
+
+@pytest.mark.parametrize("config", REMOTE)
+@pytest.mark.parametrize("answer", ["", "n", EOFError])
+def test_secret_declined_never_calls_backend(config, answer, capsys):
+    with _secret_env(config, answer) as m:
+        cmd_generate(_args())
+    m.backend.assert_not_called()
+    m.commit.assert_not_called()
+    out, err = capsys.readouterr()
+    assert "AWS access key" in err
+    assert "still staged" in err
+    assert FAKE_SECRET not in out + err
+
+
+@pytest.mark.parametrize("config", REMOTE)
+def test_secret_accepted_calls_backend(config):
+    with _secret_env(config, "y") as m:
+        cmd_generate(_args())
+    m.backend.assert_called_once()
+
+
+@pytest.mark.parametrize("merging", [True, False])
+def test_secret_declined_only_suggests_reset_outside_merge(merging, capsys):
+    with _secret_env({"backend": "anthropic"}, "n"), patch("aicm.merge_in_progress", return_value=merging):
+        cmd_generate(_args())
+    err = capsys.readouterr().err
+    assert "still staged" in err
+    assert ("git reset" in err) != merging
+
+
+def test_secret_without_terminal_stops(capsys):
+    with _secret_env({"backend": "anthropic"}, tty=False) as m, pytest.raises(SystemExit):
+        cmd_generate(_args())
+    m.input.assert_not_called()
+    m.backend.assert_not_called()
+    assert "--allow-secrets" in capsys.readouterr().err
+
+
+def test_secret_with_local_ollama_warns_and_continues(capsys):
+    with _secret_env({}) as m:
+        cmd_generate(_args())
+    m.input.assert_not_called()
+    m.backend.assert_called_once()
+    assert "Possible secrets" in capsys.readouterr().err
+
+
+def test_secret_beyond_truncation_is_found():
+    diff = "diff --git a/f.py b/f.py\n" + "+x\n" * (MAX_DIFF_LINES + 100) + f"+{FAKE_SECRET}"
+    with _secret_env({"backend": "anthropic"}, "n", diff=diff) as m:
+        cmd_generate(_args())
+    m.backend.assert_not_called()
+
+
+def test_secret_in_context_is_found():
+    with _secret_env({"backend": "anthropic", "context": FAKE_SECRET}, "n", diff="diff --git a/f b/f\n+x") as m:
+        cmd_generate(_args())
+    m.backend.assert_not_called()
+
+
+@pytest.mark.parametrize("argv", [["--allow-secrets"], ["generate", "--allow-secrets"]])
+def test_allow_secrets_skips_check(argv):
+    with _secret_env({"backend": "anthropic"}) as m, patch("sys.argv", ["git-aicm", *argv]), \
+         patch("aicm.update.check_for_update", return_value=None):
+        main()
+    m.input.assert_not_called()
+    m.backend.assert_called_once()
+    assert "allow_secrets" not in m.get_config.call_args[0][0]
+
+
+@pytest.mark.parametrize("completion", [bash_completion, zsh_completion])
+def test_completions_include_allow_secrets(completion):
+    assert "--allow-secrets" in completion()
 
 
 def _run_launcher(tmp_path, plant=()):

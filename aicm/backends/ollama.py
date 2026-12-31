@@ -2,12 +2,21 @@ import json
 import urllib.error
 import urllib.request
 
+from aicm.config import is_loopback_url
 from aicm.utils import err, retry
+
+
+def _urlopen(request, timeout):
+    url = request if isinstance(request, str) else request.full_url
+    if is_loopback_url(url):
+        # Never send local requests through http_proxy
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def _check_server(url):
     try:
-        urllib.request.urlopen(f"{url}/api/tags", timeout=5)
+        _urlopen(f"{url}/api/tags", timeout=5)
     except Exception:
         err(f"Cannot reach Ollama at {url}. Is it running? Start with: ollama serve")
 
@@ -32,7 +41,7 @@ def generate(prompt, config):
     try:
         def _call():
             message = []
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with _urlopen(req, timeout=120) as resp:
                 for line in resp:
                     try:
                         chunk = json.loads(line)
@@ -80,7 +89,7 @@ def setup(config):
         err(f"Invalid model name: {model}")
 
     try:
-        with urllib.request.urlopen(f"{url}/api/tags", timeout=5) as resp:
+        with _urlopen(f"{url}/api/tags", timeout=5) as resp:
             data = json.loads(resp.read())
             has_model = any(m["name"].startswith(model) for m in data.get("models", []))
     except Exception:

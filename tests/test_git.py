@@ -208,3 +208,13 @@ def test_merge_in_progress_when_resolved_to_ours(tmp_path, monkeypatch):
     assert merge_in_progress()
     _git(tmp_path, "commit", "-qm", "merge")
     assert not merge_in_progress()
+
+
+def test_diff_prefixes_ignore_user_config(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    for key, value in [("noprefix", "true"), ("mnemonicPrefix", "true"), ("srcPrefix", ""), ("dstPrefix", "")]:
+        subprocess.run(["git", "config", f"diff.{key}", value], check=True)
+    (tmp_path / ".env").write_text("A=1\n")
+    subprocess.run(["git", "add", ".env"], check=True)
+    assert "+++ b/.env" in get_diff()

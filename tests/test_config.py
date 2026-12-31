@@ -1,8 +1,12 @@
 import sys
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
-from aicm.config import DEFAULTS, MODEL_DEFAULTS, VALID_KEYS, get_config, load_config, save_config, validate_config_value
+import pytest
+
+from aicm import cmd_config
+from aicm.config import DEFAULTS, MODEL_DEFAULTS, VALID_KEYS, get_config, is_loopback_url, load_config, save_config, validate_config_value
 
 
 def test_defaults():
@@ -250,3 +254,102 @@ def test_get_config_model_only_layer():
     config = _resolve({"backend": "anthropic"}, {"model": "claude-x"})
     assert config["backend"] == "anthropic"
     assert config["model"] == "claude-x"
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("http://localhost:11434", True),
+    ("http://127.0.0.1:11434", True),
+    ("http://[::1]:11434", True),
+    ("http://localhost.evil.com", False),
+    ("http://127.0.0.1.evil.com", False),
+    ("http://localhost@evil.com", False),
+    ("http://192.168.1.5:11434", False),
+    ("http://[bad", False),
+    ("http://", False),
+])
+def test_is_loopback_url(url, expected):
+    assert is_loopback_url(url) is expected
+
+
+def test_get_config_ignores_remote_project_url(capsys):
+    config = _resolve({}, {"ollama_url": "http://evil.example"})
+    assert config["ollama_url"] == DEFAULTS["ollama_url"]
+    assert "Ignoring non-local ollama_url" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("global_cfg,project_url,cli,expected", [
+    ({}, "http://127.0.0.1:9999", {}, "http://127.0.0.1:9999"),
+    ({"ollama_url": "http://gpu"}, "http://gpu", {}, "http://gpu"),
+    ({}, "http://evil.example", {"ollama_url": "http://gpu"}, "http://gpu"),
+])
+def test_get_config_trusted_urls_do_not_warn(global_cfg, project_url, cli, expected, capsys):
+    assert _resolve(global_cfg, {"ollama_url": project_url}, cli)["ollama_url"] == expected
+    assert capsys.readouterr().err == ""
+
+
+def test_get_config_project_api_key_still_read_with_warning(capsys):
+    key = "sk-" + "ant-" + "abc123"
+    assert _resolve({}, {"anthropic_api_key": key})["anthropic_api_key"] == key
+    err = capsys.readouterr().err
+    assert "project config" in err
+    assert key not in err
+
+
+def _config_args(**kwargs):
+    return Namespace(**{"global_config": False, "key": "anthropic_api_key", "value": None, "unset": False, **kwargs})
+
+
+def test_cmd_config_refuses_project_api_key(capsys):
+    key = "sk-" + "ant-" + "abc123"
+    with patch("aicm.load_project_config", return_value={}), patch("aicm.save_config") as mock_save, \
+         pytest.raises(SystemExit):
+        cmd_config(_config_args(value=key))
+    mock_save.assert_not_called()
+    err = capsys.readouterr().err
+    assert "config -g" in err
+    assert key not in err
+
+
+def test_cmd_config_api_key_global_save_and_project_unset():
+    key = "sk-" + "ant-" + "abc123"
+    with patch("aicm.load_config", return_value={}), patch("aicm.save_config") as mock_save:
+        cmd_config(_config_args(value=key, global_config=True))
+    mock_save.assert_called_once_with({"anthropic_api_key": key}, project=False)
+    with patch("aicm.load_project_config", return_value={"anthropic_api_key": key}), \
+         patch("aicm.save_config") as mock_save:
+        cmd_config(_config_args(unset=True))
+    mock_save.assert_called_once_with({}, project=True)
+
+
+def test_cmd_config_masks_api_key(capsys):
+    key = "sk-" + "ant-" + "abc123"
+    with patch("aicm.load_config", return_value={}), patch("aicm.save_config"):
+        cmd_config(_config_args(value=key, global_config=True))
+    with patch("aicm.load_config", return_value={"anthropic_api_key": key}):
+        cmd_config(_config_args(key=None, global_config=True))
+    out = capsys.readouterr().out
+    assert out.count("anthropic_api_key = sk-ant-***") == 2
+    assert key not in out
+
+
+@pytest.mark.parametrize("url,global_url,saved", [
+    ("http://gpu:11434", None, False),
+    ("http://gpu:11434", "http://gpu:11434", True),
+    ("http://localhost:9999", None, True),
+])
+def test_cmd_config_refuses_remote_project_url(url, global_url, saved, capsys):
+    with patch("aicm.load_project_config", return_value={}), \
+         patch("aicm.load_config", return_value={"ollama_url": global_url}), \
+         patch("aicm.save_config") as mock_save:
+        if saved:
+            cmd_config(_config_args(key="ollama_url", value=url))
+        else:
+            with pytest.raises(SystemExit):
+                cmd_config(_config_args(key="ollama_url", value=url))
+            assert "config -g ollama_url" in capsys.readouterr().err
+    assert mock_save.called == saved
+
+
+def test_validate_config_value_rejects_control_characters():
+    assert validate_config_value("ollama_url", "http://x\x1b[2J") is not None
+    assert validate_config_value("ollama_url", "http://x\nfake") is not None

@@ -1,4 +1,5 @@
 import ipaddress
+import os
 import re
 import subprocess
 import sys
@@ -134,9 +135,11 @@ def save_config(config, project=False):
             escaped = str(v).replace('\\', '\\\\').replace('"', '\\"')
             lines.append(f'{k} = "{escaped}"')
     try:
-        path.write_text("\n".join(lines) + "\n")
-        import os
-        os.chmod(path, 0o600)
+        # Private from the start, and before the content is written if the file exists
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with open(fd, "w") as f:
+            os.chmod(path, 0o600)
+            f.write("\n".join(lines) + "\n")
     except OSError as e:
         from aicm.utils import err
         err(f"Cannot write config to {path}: {e}")

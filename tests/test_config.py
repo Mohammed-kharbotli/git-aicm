@@ -1,3 +1,5 @@
+import os
+import stat
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -353,3 +355,23 @@ def test_cmd_config_refuses_remote_project_url(url, global_url, saved, capsys):
 def test_validate_config_value_rejects_control_characters():
     assert validate_config_value("ollama_url", "http://x\x1b[2J") is not None
     assert validate_config_value("ollama_url", "http://x\nfake") is not None
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_save_config_is_private_before_content_is_written(exists, tmp_path):
+    path = tmp_path / "config.toml"
+    if exists:
+        path.write_text("")
+        path.chmod(0o644)
+    seen = []
+    real_chmod = os.chmod
+
+    def chmod(target, mode):
+        seen.append((stat.S_IMODE(path.stat().st_mode), path.read_text()))
+        real_chmod(target, mode)
+
+    with patch("aicm.config.CONFIG_PATH", path), patch("aicm.config.os.chmod", chmod):
+        save_config({"model": "m"})
+    assert seen == [(0o644 if exists else 0o600, "")]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert path.read_text() == 'model = "m"\n'

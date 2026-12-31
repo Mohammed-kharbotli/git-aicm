@@ -71,7 +71,7 @@ def test_diff_truncation(capsys):
          patch("aicm.get_diff_stat", return_value="file.py | 600 +++"), \
          patch("aicm.get_ticket", return_value=None), \
          patch("aicm.load_message", return_value=None), \
-         patch("aicm.get_config", return_value={"backend": "ollama", "format": "conventional", "context": None, "ollama_url": "http://localhost:11434"}), \
+         patch("aicm.get_config", return_value={"backend": "ollama", "model": "m", "format": "conventional", "context": None, "ollama_url": "http://localhost:11434"}), \
          patch("aicm.BACKENDS", {"ollama": fake_backend}):
         cmd_generate(args)
 
@@ -121,7 +121,7 @@ def test_saved_message_discard(capsys):
          patch("aicm.clear_message") as mock_clear, \
          patch("aicm.get_diff", return_value=diff), \
          patch("aicm.get_ticket", return_value=None), \
-         patch("aicm.get_config", return_value={"backend": "ollama", "format": "conventional", "context": None, "ollama_url": "http://localhost:11434"}), \
+         patch("aicm.get_config", return_value={"backend": "ollama", "model": "m", "format": "conventional", "context": None, "ollama_url": "http://localhost:11434"}), \
          patch("aicm.BACKENDS", {"ollama": lambda p, c: "feat: new msg"}):
         cmd_generate(args)
         mock_clear.assert_called_once()
@@ -137,7 +137,7 @@ def test_ticket_priority_branch_over_config(capsys):
     with patch("aicm.load_message", return_value=None), \
          patch("aicm.get_diff", return_value=diff), \
          patch("aicm.get_ticket", return_value="BRANCH-42"), \
-         patch("aicm.get_config", return_value={"backend": "ollama", "format": "conventional", "context": None, "ticket": "CONFIG-99", "ollama_url": "http://localhost:11434"}), \
+         patch("aicm.get_config", return_value={"backend": "ollama", "model": "m", "format": "conventional", "context": None, "ticket": "CONFIG-99", "ollama_url": "http://localhost:11434"}), \
          patch("aicm.BACKENDS", {"ollama": lambda p, c: "feat: test"}):
         cmd_generate(args)
     out = capsys.readouterr().out
@@ -155,7 +155,7 @@ def test_ticket_priority_config_fallback(capsys):
     with patch("aicm.load_message", return_value=None), \
          patch("aicm.get_diff", return_value=diff), \
          patch("aicm.get_ticket", return_value=None), \
-         patch("aicm.get_config", return_value={"backend": "ollama", "format": "conventional", "context": None, "ticket": "CONFIG-99", "ollama_url": "http://localhost:11434"}), \
+         patch("aicm.get_config", return_value={"backend": "ollama", "model": "m", "format": "conventional", "context": None, "ticket": "CONFIG-99", "ollama_url": "http://localhost:11434"}), \
          patch("aicm.BACKENDS", {"ollama": lambda p, c: "feat: test"}):
         cmd_generate(args)
     out = capsys.readouterr().out
@@ -172,7 +172,7 @@ def test_ticket_priority_flag_over_branch(capsys):
     with patch("aicm.load_message", return_value=None), \
          patch("aicm.get_diff", return_value=diff), \
          patch("aicm.get_ticket", return_value="BRANCH-42"), \
-         patch("aicm.get_config", return_value={"backend": "ollama", "format": "conventional", "context": None, "ticket": "CONFIG-99", "ollama_url": "http://localhost:11434"}), \
+         patch("aicm.get_config", return_value={"backend": "ollama", "model": "m", "format": "conventional", "context": None, "ticket": "CONFIG-99", "ollama_url": "http://localhost:11434"}), \
          patch("aicm.BACKENDS", {"ollama": lambda p, c: "feat: test"}):
         cmd_generate(args)
     out = capsys.readouterr().out
@@ -196,7 +196,7 @@ def _unstaged_env(answer=None, tty=True, staged_after=True, still_staged=False, 
     m.input.side_effect = [answer]
     m.has_staged.side_effect = [False, staged_after, still_staged]
     m.get_diff.side_effect = ["diff --git a/f.py\n+unstaged", "diff --git a/f.py\n+staged"]
-    cfg = {"backend": "ollama", "format": "conventional", "context": None, "ollama_url": "http://localhost:11434", **config}
+    cfg = {"backend": "ollama", "model": "m", "format": "conventional", "context": None, "ollama_url": "http://localhost:11434", **config}
     with patch("aicm.load_message", return_value=None), \
          patch("aicm.sys.stdin.isatty", return_value=tty), \
          patch("builtins.input", m.input), \
@@ -253,6 +253,7 @@ def test_nothing_staged_preview_never_stages(dry_run, tty):
     (None, {"backend": "nope"}),
     (None, {"format": "nope"}),
     (None, {"context": "x" * 501}),
+    (None, {"ollama_url": "foo"}),
 ])
 def test_invalid_input_rejected_before_staging_prompt(ticket, config):
     with _unstaged_env("y", **config) as m, pytest.raises(SystemExit):
@@ -294,7 +295,7 @@ def _secret_env(config, answer=None, tty=True, diff=f"diff --git a/f.py b/f.py\n
     m = MagicMock()
     m.backend.return_value = "feat: test"
     m.input.side_effect = [answer]
-    cfg = {"format": "conventional", "context": None, **LOCAL, **config}
+    cfg = {"format": "conventional", "context": None, "anthropic_api_key": "key", **LOCAL, **config}
     with patch("aicm.load_message", return_value=None), \
          patch("aicm.sys.stdin.isatty", return_value=tty), \
          patch("builtins.input", m.input), \
@@ -311,7 +312,7 @@ def _secret_env(config, answer=None, tty=True, diff=f"diff --git a/f.py b/f.py\n
 
 REMOTE = [
     {"backend": "anthropic"},
-    {"backend": "bedrock"},
+    {"backend": "bedrock", "model": "eu.anthropic.m"},
     {"ollama_url": "http://gpu.example"},
     {"model": "gemma4:cloud"},
     {"model": "gpt-oss:120b-cloud"},
@@ -338,13 +339,31 @@ def test_secret_accepted_calls_backend(config):
     m.backend.assert_called_once()
 
 
-@pytest.mark.parametrize("merging", [True, False])
-def test_secret_declined_only_suggests_reset_outside_merge(merging, capsys):
-    with _secret_env({"backend": "anthropic"}, "n"), patch("aicm.merge_in_progress", return_value=merging):
+def test_secret_declined_never_suggests_reset_of_own_staging(capsys):
+    with _secret_env({"backend": "anthropic"}, "n"):
         cmd_generate(_args())
     err = capsys.readouterr().err
     assert "still staged" in err
-    assert ("git reset" in err) != merging
+    assert "git reset" not in err
+
+
+@pytest.mark.parametrize("loses_state", [True, False])
+def test_reset_only_suggested_when_safe(loses_state, capsys):
+    with _unstaged_env("y", still_staged=True), patch("aicm.reset_loses_state", return_value=loses_state):
+        cmd_generate(_args())
+    assert ("git reset" in capsys.readouterr().err) != loses_state
+
+
+@pytest.mark.parametrize("config", [
+    {"backend": "anthropic", "anthropic_api_key": None},
+    {"backend": "bedrock", "model": "gpt-4"},
+])
+def test_unusable_backend_config_rejected_before_any_prompt(config, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with _secret_env(config) as m, pytest.raises(SystemExit):
+        cmd_generate(_args())
+    m.input.assert_not_called()
+    m.backend.assert_not_called()
 
 
 def test_secret_without_terminal_stops(capsys):

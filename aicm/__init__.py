@@ -2,7 +2,7 @@ import argparse
 import sys
 from importlib.metadata import version as _pkg_version
 
-from aicm.backends import BACKENDS
+from aicm.backends import BACKENDS, config_error
 from aicm.completions import cmd_completions
 from aicm.config import (
     VALID_KEYS,
@@ -20,6 +20,7 @@ from aicm.git import (
     get_ticket,
     has_staged_changes,
     merge_in_progress,
+    reset_loses_state,
     stage_tracked,
 )
 from aicm.interactive import _try_commit, clear_message, interactive_commit, load_message
@@ -179,6 +180,10 @@ def cmd_generate(args):
     if config["backend"] not in BACKENDS:
         err(f"Unknown backend: {config['backend']}. Use: {', '.join(BACKENDS)}")
 
+    error = config_error(config)
+    if error:
+        err(error)
+
     fmt = config.get("format", "conventional")
     if fmt not in FORMATS:
         err(f"Unknown format: {fmt}. Use: {', '.join(FORMATS)}")
@@ -214,8 +219,8 @@ def cmd_generate(args):
         _generate_and_commit(config, fmt, diff, context, ticket, dry_run)
     finally:
         if (staged_here or declined) and has_staged_changes():
-            # git reset would drop the merge state
-            hint = "" if merge_in_progress() else " To unstage them: git reset"
+            # Never suggest dropping what the user staged themselves
+            hint = " To unstage them: git reset" if staged_here and not reset_loses_state() else ""
             print(f"Your changes are still staged.{hint}", file=sys.stderr)
 
 

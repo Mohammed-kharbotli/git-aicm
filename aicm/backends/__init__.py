@@ -3,38 +3,18 @@ import pkgutil
 
 BACKENDS = {}
 SETUPS = {}
+CONFIG_CHECKS = {}
 
 # Whitelist of allowed backend modules for security
 ALLOWED_BACKENDS = {"bedrock", "ollama", "anthropic"}
 
 
-def _validate_config(config, backend_name):
-    if not isinstance(config, dict):
-        return False
-
-    # Common required fields
-    if "model" not in config or not config["model"]:
-        return False
-
-    # Backend-specific validation
-    if backend_name == "ollama":
-        return bool(config.get("ollama_url"))
-    elif backend_name == "anthropic":
-        return bool(config.get("anthropic_api_key") or
-                    "ANTHROPIC_API_KEY" in __import__("os").environ)
-    elif backend_name == "bedrock":
-        return True  # AWS credentials validated elsewhere
-
-    return True
-
-
-def _make_validated_generate(backend_name, original_func):
-    def validated_generate(prompt, config):
-        if not _validate_config(config, backend_name):
-            from aicm.utils import err
-            err(f"Invalid configuration for {backend_name} backend")
-        return original_func(prompt, config)
-    return validated_generate
+def config_error(config):
+    """Why the configured backend cannot run, or None. Makes no network calls."""
+    if not config.get("model"):
+        return "No model specified. Set one with: git aicm config model <name>"
+    check = CONFIG_CHECKS.get(config["backend"])
+    return check(config) if check else None
 
 
 for _, name, _ in pkgutil.iter_modules(__path__):
@@ -42,7 +22,8 @@ for _, name, _ in pkgutil.iter_modules(__path__):
         continue
     module = importlib.import_module(f"{__name__}.{name}")
     if hasattr(module, "generate"):
-        # Wrap generate function with config validation
-        BACKENDS[name] = _make_validated_generate(name, module.generate)
+        BACKENDS[name] = module.generate
+    if hasattr(module, "config_error"):
+        CONFIG_CHECKS[name] = module.config_error
     if hasattr(module, "setup"):
         SETUPS[name] = module.setup

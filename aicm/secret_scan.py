@@ -14,19 +14,21 @@ _TOKEN_PATTERNS = [
 _URL_PASSWORD = re.compile(r"""://[^\s:/@"']{0,100}:([^\s/@"']{6,200})@""")
 
 _ASSIGNMENT = re.compile(
-    r"""(?P<name>password|passwd|passphrase|(?<![a-z])pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)
+    r"""(?P<name>password|passwd|passphrase|(?<![a-z])pwd|(?<![a-z])pass(?![a-z])|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)
         (?P<suffix>[\w-]{0,40})(?![\w-])
         (?:\s{1,5}[\w.*]{1,40}\s{0,5}=(?![=>])                                          # password string =
           |["'\\\]]{0,3}\s{0,20}
            (?::\s{0,5}[\w.|\[\]]{1,40}\s{0,5}=(?!=)|=>|:=|=(?![=>])|:))\s{0,20}
-        (?:[bfru@$]{0,2}\\?(?P<quote>["'`])(?P<quoted>(?:(?!(?P=quote)).){6,500})(?P=quote)
-          |(?P<bare>\$\{[^{}\s]{1,200}\}|[^\s"'`,;(){}\[\]<>]{6,500})(?=$|[\s,;}]))""",
+        (?:[bfru@$]{0,2}\\?(?P<quote>["'`])(?:(?P<quoted>(?:(?!(?P=quote)).){6,500})(?P=quote)
+              |(?P<long_quoted>(?:(?!(?P=quote))\S){500}))                               # long tokens, cut off
+          |(?P<bare>\$\{[^{}\s]{1,200}\}|[^\s"'`,;(){}\[\]<>]{6,500})(?=$|[\s,;}])
+          |(?P<long_bare>[^\s"'`,;(){}\[\]<>]{500}))""",
     re.IGNORECASE | re.VERBOSE,
 )
 
 # max_tokens, tokenizer, secretName, token_url, ... describe a secret but do not hold one
 _HARMLESS_SUFFIX = re.compile(
-    r"s$|i[sz]|.*(?:name|url|uri|path|file|type|count|limit|length|ttl|expiry|expires|field|label|policy|pattern)$",
+    r"s$|i[sz]|[-_]?through|.*(?:name|url|uri|path|file|type|count|limit|length|ttl|expiry|expires|field|label|policy|pattern)$",
     re.IGNORECASE,
 )
 
@@ -34,6 +36,8 @@ _HARMLESS_SUFFIX = re.compile(
 _FALLBACK = re.compile(r"\$\{\w+:?[-=]([^{}]*)\}")
 # ${{ x }}, {{ x }}, ${x}, {x}, $(cmd), %(x)s, <x>
 _REFERENCE = re.compile(r"\$?\{\{[^{}]*\}\}|\$\{[^{}]*\}|\{[\w.]*\}|\$\([^()]*\)?|%\(\w*\)s|<[^<>]*>")
+# $VAR, $1, $A:$B, $HOME/file, but not $ecret123!
+_SHELL_REFERENCE = re.compile(r"\$\w+(?:/.*|(?:[:.-]?\$\w+)*)")
 _PLACEHOLDER = re.compile(
     r"\$?[A-Z]+(?:_[A-Z]+)+|\$[A-Za-z_]+|(?i:your[-_].*|x+)|[*.]+"
     r"|(?i:changeme|example|placeholder|redacted|string|required|optional|inherit|!vault)",
@@ -82,16 +86,18 @@ def _has_secret_assignment(line, path):
     for match in _ASSIGNMENT.finditer(line):
         if _HARMLESS_SUFFIX.match(match["suffix"]):
             continue
-        value = _literal(match["quoted"] or match["bare"])
+        bare = match["bare"] or match["long_bare"]
+        value = _literal(match["quoted"] or match["long_quoted"] or bare)
         if not value:
             continue
         # Text such as "token": "Invalid token given" is common, passphrases with spaces are real
-        if re.search(r"\s", value) and not match["name"].lower().startswith("pass"):
+        if re.search(r"\s", value) and not match["name"].lower().startswith(("passw", "passp")):
             continue
-        if match["bare"]:
-            if value.startswith("$") or path.endswith(_CODE_EXTENSIONS):
+        if bare:
+            if path.endswith(_CODE_EXTENSIONS) or _SHELL_REFERENCE.fullmatch(value):
                 continue
-            if not _is_config_file(path) and not (re.search(r"\d", value) and re.search(r"[A-Za-z]", value)):
+            if not _is_config_file(path) and (
+                    value.startswith("$") or not (re.search(r"\d", value) and re.search(r"[A-Za-z]", value))):
                 continue
         return True
     return False

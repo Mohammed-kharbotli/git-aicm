@@ -6,9 +6,10 @@ from aicm.utils import err
 
 TICKET_PATTERN = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 
-# Keep output plain, repo-wide and with a/ b/ prefixes regardless of user config
+# Keep output plain, repo-wide and with a/ b/ prefixes regardless of user config.
+# textconv drivers can decrypt files, so they must not run either
 _DIFF_CMD = ["git", "-c", "diff.relative=false", "diff", "--src-prefix=a/", "--dst-prefix=b/",
-             "--no-color", "--no-ext-diff"]
+             "--no-color", "--no-ext-diff", "--no-textconv"]
 
 
 def get_git_dir():
@@ -56,9 +57,18 @@ def has_staged_changes():
     return proc.returncode == 1
 
 
-def merge_in_progress():
+def _has_git_file(*names):
     git_dir = get_git_dir()
-    return bool(git_dir) and os.path.exists(os.path.join(git_dir, "MERGE_HEAD"))
+    return bool(git_dir) and any(os.path.exists(os.path.join(git_dir, name)) for name in names)
+
+
+def merge_in_progress():
+    return _has_git_file("MERGE_HEAD")
+
+
+def reset_loses_state():
+    """git reset would end a merge, cherry-pick or revert that is in progress."""
+    return _has_git_file("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
 
 
 def stage_tracked():

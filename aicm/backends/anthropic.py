@@ -3,14 +3,18 @@ import os
 from aicm.utils import err, retry
 
 
+def config_error(config):
+    if not (config.get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY")):
+        return "No API key. Set ANTHROPIC_API_KEY env var or add anthropic_api_key to ~/.aicm.toml"
+    return None
+
+
 def generate(prompt, config):
     try:
         import anthropic
     except ImportError:
         err("anthropic not installed. Run: git-aicm reinstall, then pip install anthropic in the venv")
     api_key = config.get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        err("No API key. Set ANTHROPIC_API_KEY env var or add anthropic_api_key to ~/.aicm.toml")
     try:
         client = anthropic.Anthropic(api_key=api_key)
 

@@ -35,15 +35,19 @@ def _get_client(config):
         err(f"AWS session error: {e}")
 
 
-def generate(prompt, config):
-    client = _get_client(config)
-
+def config_error(config):
     model = config["model"]
     # Strip region prefix (eu., us., ap., me., af., etc.) before validation
     base_model = model.split(".", 1)[1] if "." in model and len(model.split(".", 1)[0]) <= 2 else model
     valid_prefixes = ["anthropic.", "meta.", "mistral.", "amazon.titan"]
     if not any(base_model.startswith(prefix) for prefix in valid_prefixes):
-        err(f"Unknown model: {model}. Use anthropic.*, meta.*, mistral.*, or amazon.titan* models")
+        return f"Unknown model: {model}. Use anthropic.*, meta.*, mistral.*, or amazon.titan* models"
+    return None
+
+
+def generate(prompt, config):
+    client = _get_client(config)
+    model = config["model"]
 
     is_anthropic = "anthropic" in model
     is_meta = "meta" in model

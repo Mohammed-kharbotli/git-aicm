@@ -21,16 +21,15 @@ def _check_server(url):
         err(f"Cannot reach Ollama at {url}. Is it running? Start with: ollama serve")
 
 
+def config_error(config):
+    url = config["ollama_url"]
+    if not url.startswith(("http://", "https://")):
+        return f"Invalid Ollama URL scheme: {url}. Must start with http:// or https://"
+    return None
+
+
 def generate(prompt, config):
     url = config["ollama_url"]
-
-    if not url.startswith(("http://", "https://")):
-        err(f"Invalid Ollama URL scheme: {url}. Must start with http:// or https://")
-
-    model = config.get("model", "")
-    if not model:
-        err("No model specified. Set one with: git aicm config model <name>")
-
     _check_server(url)
 
     req = urllib.request.Request(

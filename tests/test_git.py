@@ -1,7 +1,9 @@
 from unittest.mock import patch, MagicMock
 import subprocess
 
-from aicm.git import get_diff, get_diff_stat, get_ticket, get_git_dir, has_staged_changes, merge_in_progress, stage_tracked, TICKET_PATTERN
+import pytest
+
+from aicm.git import get_diff, get_diff_stat, get_ticket, get_git_dir, has_staged_changes, merge_in_progress, reset_loses_state, stage_tracked, TICKET_PATTERN
 
 
 def _mock_run(results):
@@ -218,3 +220,24 @@ def test_diff_prefixes_ignore_user_config(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("A=1\n")
     subprocess.run(["git", "add", ".env"], check=True)
     assert "+++ b/.env" in get_diff()
+
+
+def test_diff_does_not_run_textconv(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "diff.vault.textconv", "echo DECRYPTED; cat")
+    (tmp_path / ".gitattributes").write_text("*.vault diff=vault\n")
+    (tmp_path / "a.vault").write_text("ciphertext\n")
+    _git(tmp_path, "add", ".")
+    diff = get_diff()
+    assert "+ciphertext" in diff
+    assert "DECRYPTED" not in diff
+
+
+@pytest.mark.parametrize("name", ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"])
+def test_reset_loses_state(name, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _git(tmp_path, "init", "-q")
+    assert not reset_loses_state()
+    (tmp_path / ".git" / name).write_text("")
+    assert reset_loses_state()

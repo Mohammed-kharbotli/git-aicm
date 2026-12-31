@@ -10,6 +10,8 @@ Stop writing commit messages. Let AI read your diff and do the boring part — y
 
 The default backend is **Ollama** with **qwen2.5-coder:7b** — fully local, fully free, no API keys needed.
 
+> **Warning:** With a [remote backend](#what-leaves-your-machine), your diff, file names and `--context` leave your machine. This applies to Anthropic, Bedrock, a non-local `ollama_url`, and Ollama cloud models.
+
 ## Prerequisites
 
 - Python 3.9+
@@ -292,6 +294,20 @@ The pattern matches any `UPPERCASE-NUMBER` format (e.g. `JIRA-123`, `PROJ-42`, `
 | `bedrock` | AWS credentials (see below) | `--backend bedrock` |
 | `anthropic` | Anthropic API key | `--backend anthropic` |
 
+### What leaves your machine
+
+The prompt contains the diff (including removed and surrounding lines), the names of changed files, and your `--context` text. `--dry-run` sends it too. Where it goes depends on the configuration:
+
+| Configuration | Sent to |
+|---------------|---------|
+| `ollama` with a local URL and a local model | Stays on your machine |
+| `ollama` with a non-local `ollama_url` | That server |
+| `ollama` with a cloud model (name ends in `:cloud` or `-cloud`) | ollama.com, even if `ollama_url` is local |
+| `bedrock` | AWS |
+| `anthropic` | Anthropic |
+
+Only use a remote backend for code you are allowed to share with that provider. The [secret check](#secret-check) looks for credentials, not for confidential code.
+
 ## AWS Credentials (Bedrock)
 
 To use the Bedrock backend, configure your AWS credentials:
@@ -389,6 +405,8 @@ Before anything is sent, the full diff and `--context` are checked for likely se
 - **Local Ollama**: warns and continues.
 
 Use `--allow-secrets` to skip the check.
+
+This is a safety net, not a guarantee. It matches known patterns, so it can miss secrets and flag harmless lines. Review what you stage, and rotate any secret that was sent or committed.
 
 ## How it works
 

@@ -53,14 +53,6 @@ jobs:
           # Insert entry after [Unreleased] line, removing old unreleased content
           python3 -c "import re; entry=open('/tmp/entry.md').read(); cl=open('CHANGELOG.md').read(); cl=re.sub(r'(## \[Unreleased\]).*?(\n## \[)', lambda m: m.group(1)+'\n\n'+entry.rstrip()+'\n'+m.group(2), cl, count=1, flags=re.DOTALL); open('CHANGELOG.md','w').write(cl)"
 
-      - name: Commit changes
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add CHANGELOG.md pyproject.toml
-          git commit -m "chore: release ${GITHUB_REF_NAME#v}" || true
-          git push origin HEAD:main || true
-
       - name: Generate checksum
         run: |
           tar czf git-aicm-${{ github.ref_name }}.tar.gz \
@@ -74,3 +66,15 @@ jobs:
           files: |
             git-aicm-${{ github.ref_name }}.tar.gz
             SHA256SUMS
+
+      # Last, so a rejected push fails the run without blocking the release
+      - name: Push version and changelog to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md pyproject.toml
+          git commit -m "chore: release ${GITHUB_REF_NAME#v}"
+          if ! git push origin HEAD:main; then
+            echo "::error::The release is published, but main rejected the version and changelog commit. Add it by hand."
+            exit 1
+          fi
